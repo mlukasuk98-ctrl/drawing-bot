@@ -20,7 +20,11 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-BOT_TOKEN = os.getenv("BOT_TOKEN", "").strip()
+# Очищаем токен от лишних пробелов, переносов строк и слов
+import re as _re
+_raw = "".join(os.getenv("BOT_TOKEN", "").split())
+_m = _re.search(r"\d+:[A-Za-z0-9_-]+", _raw)
+BOT_TOKEN = _m.group(0) if _m else _raw
 ADMIN_ID = os.getenv("ADMIN_ID", "").strip()  # необязательно; числовой Telegram user ID
 
 IDEAS = [
