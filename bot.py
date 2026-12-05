@@ -7,6 +7,7 @@ Telegram-бот «Рисуй каждый день»
 import os
 import random
 import logging
+import hashlib
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import (
     Application, CommandHandler, CallbackQueryHandler,
@@ -148,8 +149,24 @@ def main():
     app.add_handler(CommandHandler("help", help_command))
     app.add_handler(CallbackQueryHandler(buttons))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, unknown_text))
-    logger.info("Бот запущен")
-    app.run_polling()
+    # Адрес сайта на Render подставляется автоматически (RENDER_EXTERNAL_URL).
+    # Если его нет, бот работает по-старому (polling), как раньше.
+    base_url = (os.getenv("WEBHOOK_URL") or os.getenv("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if base_url:
+        port = int(os.getenv("PORT", "10000"))
+        secret = hashlib.sha256(BOT_TOKEN.encode()).hexdigest()[:48]
+        logger.info("Бот запущен (webhook), порт %s", port)
+        app.run_webhook(
+            listen="0.0.0.0",
+            port=port,
+            url_path="telegram",
+            webhook_url=f"{base_url}/telegram",
+            secret_token=secret,
+            drop_pending_updates=True,
+        )
+    else:
+        logger.info("Бот запущен (polling)")
+        app.run_polling()
 
 if __name__ == "__main__":
     main()
