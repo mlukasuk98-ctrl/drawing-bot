@@ -50,7 +50,7 @@ BOT_TOKEN = _clean_env("BOT_TOKEN")
 WEBHOOK_URL = _clean_env("WEBHOOK_URL", strip_slash=True)
 PORT = int(_clean_env("PORT") or "10000")
 
-BTN_IDEA = "💡 Идея что намалювати"
+BTN_IDEA = "💡 Ідея що намалювати"
 BTN_LESSON = "📘 Міні-урок"
 BTN_STEPS = "🎲 Приклад (4 кроки)"
 BTN_VIDEO = "🎬 Відеоуроки"
@@ -70,7 +70,6 @@ def render_four_steps_image(topic: str = "Кіт") -> io.BytesIO:
     img = Image.new("RGB", (800, 800), (255, 250, 240))
     draw = ImageDraw.Draw(img)
 
-    # 4 квадранта для 4 кроків малювання
     cells = [
         (20, 20, 390, 390),
         (410, 20, 780, 390),
@@ -151,7 +150,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 def main() -> None:
     if not BOT_TOKEN:
-        raise RuntimeError("BOT_TOKEN не задан или пуст после очистки.")
+        raise RuntimeError("BOT_TOKEN не задано або він порожній після очищення.")
 
     app = Application.builder().token(BOT_TOKEN).build()
     app.add_handler(CommandHandler("start", start_cmd))
