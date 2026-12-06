@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
 WEBHOOK_URL = (
-    os.getenv("WEBHOOK_URL", "")
+WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").replace("\\n", "").replace("\n", "").replace("\r", "").strip().rstrip("/")    
     .replace("\\n", "")
     .replace("\n", "")
     .replace("\r", "")
