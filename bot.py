@@ -34,7 +34,14 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 TOKEN = os.getenv("BOT_TOKEN", "").strip()
-WEBHOOK_URL = os.getenv("WEBHOOK_URL", "").strip().rstrip("/")
+WEBHOOK_URL = (
+    os.getenv("WEBHOOK_URL", "")
+    .replace("\\n", "")
+    .replace("\n", "")
+    .replace("\r", "")
+    .strip()
+    .rstrip("/")
+) = os.getenv("WEBHOOK_URL", "").strip().rstrip("/")
 PORT = int(os.getenv("PORT", "10000"))
 
 K = 2  # Множник якості перед ресайзом у 800x800
