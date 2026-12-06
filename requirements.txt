@@ -1,2 +1,1 @@
-python-telegram-bot[webhooks]>=21,<23
-Pillow>=11.3
+python-telegram-bot>=21,<23
