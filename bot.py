@@ -1,13 +1,9 @@
 
+
 import os
-import random
 import logging
 
-from telegram import (
-    Update,
-    ReplyKeyboardMarkup,
-    KeyboardButton,
-)
+from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -16,263 +12,175 @@ from telegram.ext import (
     filters,
 )
 
-logging.basicConfig(
-    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    level=logging.INFO
-)
+logging.basicConfig(level=logging.INFO)
 
-# Назва бота
-BOT_NAME = "🎨 Малюй щодня"
+ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
 
-# Ідеї для малювання
-DRAWINGS = {
-    "🐾 Тварини": [
-        "Котик", "Собака", "Лисиця", "Вовк", "Ведмідь",
-        "Заєць", "Їжачок", "Панда", "Тигр", "Лев",
-        "Жираф", "Слон", "Мавпа", "Коала", "Пінгвін",
-        "Черепаха", "Дельфін", "Акула", "Метелик", "Папуга"
-    ],
-    "✨ Фантазія": [
-        "Дракон", "Єдиноріг", "Русалка", "Робот", "Інопланетянин",
-        "Чарівник", "Фея", "Супергерой", "Замок", "Чарівна паличка"
-    ],
-    "🌿 Природа": [
-        "Квітка", "Троянда", "Сонце", "Місяць", "Веселка",
-        "Дерево", "Гори", "Водоспад", "Хмари", "Пейзаж"
-    ],
-    "🚗 Транспорт": [
-        "Автомобіль", "Літак", "Гелікоптер", "Корабель", "Поїзд",
-        "Велосипед", "Ракета", "Мотоцикл", "Автобус", "Підводний човен"
-    ],
-    "🍓 Їжа": [
-        "Полуниця", "Яблуко", "Банан", "Піца", "Морозиво",
-        "Торт", "Пончик", "Кавун", "Морозиво на паличці", "Цукерка"
-    ],
-}
-
-STYLES = [
-    "Мультяшний стиль",
-    "Милий стиль",
-    "Реалістичний стиль",
-    "Піксельний стиль",
-    "Магічний стиль",
-    "3D-стиль",
-    "Мінімалістичний стиль",
-    "Комікс-стиль",
-    "Акварельний стиль",
-    "Космічний стиль",
-]
-
-DIFFICULTIES = [
-    "Легкий рівень",
-    "Середній рівень",
-    "Складний рівень",
-    "Дуже складний рівень",
-]
-
-def get_keyboard():
-    keyboard = [
-        [KeyboardButton("🎲 Випадковий малюнок")],
-        [KeyboardButton("🐾 Тварини"), KeyboardButton("✨ Фантазія")],
-        [KeyboardButton("🌿 Природа"), KeyboardButton("🚗 Транспорт")],
-        [KeyboardButton("🍓 Їжа")],
-        [KeyboardButton("📚 Мініурок"), KeyboardButton("💡 Ідея дня")],
-        [KeyboardButton("🎥 Відеоуроки"), KeyboardButton("ℹ️ Допомога")],
+def menu():
+    buttons = [
+        [KeyboardButton("🥤 Безалкогольні напої")],
+        [KeyboardButton("📸 Порівняти напої")],
+        [KeyboardButton("🥂 Дитяче шампанське")],
+        [KeyboardButton("🔍 Що означає 0,0%?")],
+        [KeyboardButton("💬 Зв'язатися з адміністратором")],
     ]
-    return ReplyKeyboardMarkup(
-        keyboard,
-        resize_keyboard=True
-    )
-
-def get_all_drawings():
-    result = []
-    for category, names in DRAWINGS.items():
-        for name in names:
-            for style in STYLES:
-                for difficulty in DIFFICULTIES:
-                    result.append({
-                        "name": name,
-                        "category": category,
-                        "style": style,
-                        "difficulty": difficulty,
-                    })
-    return result
-
-ALL_DRAWINGS = get_all_drawings()
-
-def get_random_drawing(context):
-    seen = context.user_data.setdefault("seen_drawings", [])
-
-    available = [
-        item for item in ALL_DRAWINGS
-        if item["name"] + "|" + item["style"] + "|" + item["difficulty"]
-        not in seen
-    ]
-
-    if not available:
-        seen.clear()
-        available = ALL_DRAWINGS.copy()
-
-    drawing = random.choice(available)
-
-    key = (
-        drawing["name"] + "|" +
-        drawing["style"] + "|" +
-        drawing["difficulty"]
-    )
-
-    seen.append(key)
-    return drawing
-
-def drawing_text(drawing):
-    return (
-        "🎨 ТВОЄ ЗАВДАННЯ НА СЬОГОДНІ!\n\n"
-        f"🖌 Намалюй: {drawing['name']}\n"
-        f"📂 Категорія: {drawing['category']}\n"
-        f"🎭 Стиль: {drawing['style']}\n"
-        f"⭐ Рівень: {drawing['difficulty']}\n\n"
-        "📖 Як почати:\n"
-        "1️⃣ Намалюй прості основні форми.\n"
-        "2️⃣ Додай деталі.\n"
-        "3️⃣ Обведи контури.\n"
-        "4️⃣ Розфарбуй малюнок.\n\n"
-        "💪 У тебе все вийде!"
-    )
+    return ReplyKeyboardMarkup(buttons, resize_keyboard=True)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    context.user_data["contact_admin"] = False
     await update.message.reply_text(
-        f"Привіт! Це {BOT_NAME}!\n\n"
-        "Тут ти знайдеш багато ідей для малювання.\n"
-        "Натискай кнопку та отримуй нове завдання! 🎨",
-        reply_markup=get_keyboard()
-    )
-
-async def random_drawing(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    drawing = get_random_drawing(context)
-    await update.message.reply_text(drawing_text(drawing))
-
-async def category_drawing(
-    update: Update,
-    context: ContextTypes.DEFAULT_TYPE,
-    category: str
-):
-    names = DRAWINGS[category]
-    name = random.choice(names)
-    style = random.choice(STYLES)
-    difficulty = random.choice(DIFFICULTIES)
-
-    drawing = {
-        "name": name,
-        "category": category,
-        "style": style,
-        "difficulty": difficulty,
-    }
-
-    await update.message.reply_text(drawing_text(drawing))
-
-async def mini_lesson(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    lessons = [
-        "🐱 Мініурок: Котик\n\n"
-        "1. Намалюй велике коло для голови.\n"
-        "2. Додай два трикутники-вушка.\n"
-        "3. Намалюй очі, носик і вуса.\n"
-        "4. Розфарбуй котика.",
-
-        "🌸 Мініурок: Квітка\n\n"
-        "1. Намалюй маленьке коло.\n"
-        "2. Навколо додай пелюстки.\n"
-        "3. Намалюй стебло та листочки.\n"
-        "4. Розфарбуй квітку.",
-
-        "🏠 Мініурок: Будинок\n\n"
-        "1. Намалюй квадрат.\n"
-        "2. Зверху додай дах.\n"
-        "3. Намалюй двері та вікна.\n"
-        "4. Додай кольори й деталі.",
-        
-        "🐟 Мініурок: Рибка\n\n"
-        "1. Намалюй овал.\n"
-        "2. Додай трикутний хвостик.\n"
-        "3. Намалюй око та плавці.\n"
-        "4. Розфарбуй рибку."
-    ]
-
-    await update.message.reply_text(random.choice(lessons))
-
-async def idea_of_day(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    drawing = random.choice(ALL_DRAWINGS)
-    await update.message.reply_text(
-        "💡 ІДЕЯ ДНЯ!\n\n" + drawing_text(drawing)
-    )
-
-async def video_lessons(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "🎥 Відеоуроки з малювання:\n\n"
-        "🐱 Котик:\n"
-        "https://www.youtube.com/results?search_query=як+намалювати+котика\n\n"
-        "🌸 Квітка:\n"
-        "https://www.youtube.com/results?search_query=як+намалювати+квітку\n\n"
-        "🐉 Дракон:\n"
-        "https://www.youtube.com/results?search_query=як+намалювати+дракона\n\n"
-        "🏠 Будинок:\n"
-        "https://www.youtube.com/results?search_query=як+намалювати+будинок"
-    )
-
-async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "ℹ️ ДОПОМОГА\n\n"
-        "🎲 Випадковий малюнок — нове завдання.\n"
-        "🐾 Категорії — вибір теми.\n"
-        "📚 Мініурок — прості інструкції.\n"
-        "💡 Ідея дня — нове натхнення.\n"
-        "🎥 Відеоуроки — пошук уроків на YouTube."
+        "Вітаю! 🥤\n\n"
+        "Тут можна дізнатися про безалкогольні напої, "
+        "порівняти їхні етикетки та поставити запитання адміністратору.",
+        reply_markup=menu()
     )
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text
+    user = update.effective_user
+    message = update.message
+    text = message.text or ""
 
-    if text == "🎲 Випадковий малюнок":
-        await random_drawing(update, context)
+    if context.user_data.get("contact_admin"):
+        if not ADMIN_ID:
+            await message.reply_text("Адміністратор ще не налаштував зв'язок.")
+            return
 
-    elif text in DRAWINGS:
-        await category_drawing(update, context, text)
-
-    elif text == "📚 Мініурок":
-        await mini_lesson(update, context)
-
-    elif text == "💡 Ідея дня":
-        await idea_of_day(update, context)
-
-    elif text == "🎥 Відеоуроки":
-        await video_lessons(update, context)
-
-    elif text == "ℹ️ Допомога":
-        await help_command(update, context)
-
-    else:
-        await update.message.reply_text(
-            "Обери одну з кнопок меню 👇",
-            reply_markup=get_keyboard()
+        sent = await context.bot.send_message(
+            chat_id=ADMIN_ID,
+            text=(
+                "📩 Повідомлення адміністратору\n"
+                f"Від: {user.first_name}\n"
+                f"ID: {user.id}\n\n"
+                f"{text}"
+            )
         )
 
-def main():
+        context.bot_data.setdefault("admin_messages", {})[
+            sent.message_id
+        ] = user.id
+
+        await message.reply_text(
+            "✅ Повідомлення надіслано адміністратору. "
+            "Коли він відповість, ти отримаєш повідомлення."
+        )
+        context.user_data["contact_admin"] = False
+        return
+
+    if text == "🥤 Безалкогольні напої":
+        await message.reply_text(
+            "🥤 Ідеї безалкогольних напоїв:\n\n"
+            "🍋 Лимонад\n"
+            "🍓 Полуничний напій\n"
+            "🍊 Апельсиновий сік\n"
+            "🍏 Яблучний сік\n"
+            "🫐 Ягідний морс\n"
+            "💧 Вода з фруктами"
+        )
+
+    elif text == "📸 Порівняти напої":
+        context.user_data["compare_mode"] = True
+        await message.reply_text(
+            "📸 Надішли фото етикеток двох безалкогольних напоїв.\n\n"
+            "Я допоможу перевірити склад, цукор, алергени "
+            "та позначки на упаковці."
+        )
+
+    elif text == "🥂 Дитяче шампанське":
+        await message.reply_text(
+            "🥂 Для дитячого свята обирайте безалкогольний "
+            "газований напій.\n\n"
+            "Перевіряйте етикетку:\n"
+            "✅ Позначка 0,0% алкоголю\n"
+            "✅ Зрозумілий склад\n"
+            "✅ Інформація про цукор\n"
+            "✅ Попередження про алергени"
+        )
+
+    elif text == "🔍 Що означає 0,0%?":
+        await message.reply_text(
+            "🔍 Позначка 0,0% означає, що виробник заявляє "
+            "про відсутність алкоголю на рівні, зазначеному на етикетці.\n\n"
+            "Завжди перевіряй повний склад і маркування продукту."
+        )
+
+    elif text == "💬 Зв'язатися з адміністратором":
+        context.user_data["contact_admin"] = True
+        await message.reply_text(
+            "💬 Напиши своє повідомлення адміністратору.\n"
+            "Наприклад: «Привіт! Як справи?»"
+        )
+
+    else:
+        await message.reply_text(
+            "Обери потрібну кнопку в меню 👇",
+            reply_markup=menu()
+        )
+
+async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.message
+    user = update.effective_user
+
+    if not context.user_data.get("compare_mode"):
+        await message.reply_text(
+            "Щоб надіслати фото для порівняння, спочатку натисни "
+            "«📸 Порівняти напої»."
+        )
+        return
+
+    if not ADMIN_ID:
+        await message.reply_text(
+            "Порівняння фото поки не налаштоване адміністратором."
+        )
+        return
+
+    await context.bot.send_photo(
+        chat_id=ADMIN_ID,
+        photo=message.photo[-1].file_id,
+        caption=f"📸 Фото для порівняння від {user.first_name} (ID: {user.id})"
+    )
+
+    await message.reply_text(
+        "✅ Фото надіслано адміністратору. "
+        "Можеш надіслати друге фото."
+    )
+
+async def admin_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    message = update.message
+
+    if update.effective_user.id != ADMIN_ID:
+        return
+
+    if not message.reply_to_message:
+        return
+
+    admin_messages = context.bot_data.get("admin_messages", {})
+    user_id = admin_messages.get(message.reply_to_message.message_id)
+
+    if user_id:
+        await context.bot.send_message(
+            chat_id=user_id,
+            text="💬 Відповідь адміністратора:\n\n" + (message.text or "")
+        )
+        await message.reply_text("✅ Відповідь надіслана користувачу.")
+
+async def main_start():
     token = os.getenv("BOT_TOKEN")
 
     if not token:
-        raise RuntimeError(
-            "Не знайдено BOT_TOKEN. Додай його в Environment Variables на Render."
-        )
+        raise RuntimeError("Додай BOT_TOKEN у Render Environment.")
 
     app = Application.builder().token(token).build()
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(MessageHandler(
-        filters.TEXT & ~filters.COMMAND,
-        handle_message
-    ))
+    app.add_handler(
+        MessageHandler(filters.User(ADMIN_ID) & filters.TEXT, admin_reply)
+    )
+    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
-    print("Бот запускається...")
+    print("Бот запускається!")
     app.run_polling()
 
 if __name__ == "__main__":
-    main()
+    import asyncio
+    asyncio.run(main_start())
