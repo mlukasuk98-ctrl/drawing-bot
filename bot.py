@@ -1,186 +1,197 @@
 
 
-import os
-import logging
+import os, re, json, hashlib, asyncio, logging
+from datetime import datetime
+from zoneinfo import ZoneInfo
+import httpx
+from telegram import Update, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
+from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
 
-from telegram import Update, ReplyKeyboardMarkup, KeyboardButton
-from telegram.ext import (
-    Application,
-    CommandHandler,
-    MessageHandler,
-    ContextTypes,
-    filters,
-)
-
+TOKEN = os.environ.get("BOT_TOKEN", "ВСТАВТЕ_ТОКЕН_СЮДИ")
+CHECK_EVERY = 600          # перевірка графіків кожні 10 хвилин (секунди)
+STORE_FILE = "users.json"  # тут зберігаються адреси користувачів
 logging.basicConfig(level=logging.INFO)
+log = logging.getLogger("dtek")
 
-ADMIN_ID = int(os.getenv("ADMIN_ID", "0"))
+DATA = {
+    "Київ": ("https://www.dtek-kem.com.ua", ["Київ"]),
+    "Київська область": ("https://www.dtek-krem.com.ua",
+        ["Бровари", "Бориспіль", "Ірпінь", "Буча", "Вишневе", "Фастів", "Обухів", "Інше"]),
+    "Дніпропетровська область": ("https://www.dtek-dnem.com.ua",
+        ["Дніпро", "Кам'янське", "Кривий Ріг", "Нікополь", "Інше"]),
+    "Одеська область": ("https://www.dtek-oem.com.ua", ["Одеса", "Чорноморськ", "Южне", "Інше"]),
+    "Донецька область": ("https://www.dtek-dem.com.ua", ["Краматорськ", "Слов'янськ", "Покровськ", "Інше"]),
+}
 
-def menu():
-    buttons = [
-        [KeyboardButton("🥤 Безалкогольні напої")],
-        [KeyboardButton("📸 Порівняти напої")],
-        [KeyboardButton("🥂 Дитяче шампанське")],
-        [KeyboardButton("🔍 Що означає 0,0%?")],
-        [KeyboardButton("💬 Зв'язатися з адміністратором")],
-    ]
-    return ReplyKeyboardMarkup(buttons, resize_keyboard=True)
+B_CHECK, B_ADDR = "📍 Перевірити графік", "🏠 Моя адреса"
+B_CHARGE, B_AFTER, B_HELP = "🔋 Що зарядити", "⚠️ Після ввімкнення", "ℹ️ Допомога"
+B_NOTIFY, B_BACK = "🔔 Сповіщення", "⬅️ Назад"
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    context.user_data["contact_admin"] = False
-    await update.message.reply_text(
-        "Вітаю! 🥤\n\n"
-        "Тут можна дізнатися про безалкогольні напої, "
-        "порівняти їхні етикетки та поставити запитання адміністратору.",
-        reply_markup=menu()
-    )
+def kb(rows): return ReplyKeyboardMarkup(rows, resize_keyboard=True)
+MAIN = kb([[B_CHECK, B_ADDR], [B_CHARGE, B_AFTER], [B_NOTIFY, B_HELP]])
+def pairs(items):
+    return kb([items[i:i + 2] for i in range(0, len(items), 2)] + [[B_BACK]])
 
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user = update.effective_user
-    message = update.message
-    text = message.text or ""
+CHARGE = ("🔋 Зарядіть перед відключенням:\n\n📱 Телефони\n🔋 Повербанки\n💻 Ноутбуки і планшети\n"
+          "🔦 Ліхтарики та лампи на акумуляторах\n🎧 Навушники та смарт-годинники\n"
+          "📻 Радіо (щоб чути оповіщення)\n📶 Wi-Fi роутер / міні-ДБЖ\n🔌 Електростанція (якщо є)\n"
+          "🪫 Запасні батарейки\n🚗 Автомобільний зарядний пристрій")
+AFTER = ("⚠️ Після ввімкнення світла:\n\n• Зачекайте 20–30 хвилин, перш ніж вмикати потужні прилади.\n"
+         "• Вмикайте їх по черзі, а не всі разом.\n"
+         "• Якщо світла нема, а за вашою адресою відключення немає, повідомте оператора через форму на сайті ДТЕК.")
+HELP = ("ДТЕК дає окремий графік для кожної адреси (вулиця + будинок).\n"
+        "Бот перевіряє графік кожні 10 хвилин і сам надсилає повідомлення, коли він змінюється — "
+        "кожного разу, навіть якщо це 3 рази поспіль.\n"
+        "Вулицю пишіть так, як на сайті ДТЕК, наприклад: вул. Шевченка.")
 
-    if context.user_data.get("contact_admin"):
-        if not ADMIN_ID:
-            await message.reply_text("Адміністратор ще не налаштував зв'язок.")
-            return
+# ---------- збереження користувачів ----------
+def load():
+    try:
+        with open(STORE_FILE, encoding="utf-8") as f: return json.load(f)
+    except Exception: return {}
+STORE = load()
+def save():
+    with open(STORE_FILE, "w", encoding="utf-8") as f: json.dump(STORE, f, ensure_ascii=False)
+def complete(u): return all(k in u for k in ("region", "city", "street", "house"))
 
-        sent = await context.bot.send_message(
-            chat_id=ADMIN_ID,
-            text=(
-                "📩 Повідомлення адміністратору\n"
-                f"Від: {user.first_name}\n"
-                f"ID: {user.id}\n\n"
-                f"{text}"
-            )
-        )
+# ---------- запит до сайту ДТЕК ----------
+def fetch(u):
+    base = DATA[u["region"]][0]
+    city = u["city"] if u["city"].startswith(("м.", "с.", "смт")) else "м. " + u["city"]
+    h = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", "Accept-Language": "uk"}
+    with httpx.Client(headers=h, timeout=25, follow_redirects=True) as c:
+        page = c.get(base + "/ua/shutdowns")
+        m = re.search(r'name="csrf-token"\s+content="([^"]+)"', page.text)
+        r = c.post(base + "/ua/ajax",
+            headers={"x-requested-with": "XMLHttpRequest", "x-csrf-token": m.group(1) if m else "",
+                     "Referer": base + "/ua/shutdowns"},
+            data={"method": "getHomeNum", "data[0][name]": "city", "data[0][value]": city,
+                  "data[1][name]": "street", "data[1][value]": u["street"],
+                  "data[2][name]": "updateFact", "data[2][value]": datetime.now().strftime("%d.%m.%Y %H:%M")})
+        return r.json()
 
-        context.bot_data.setdefault("admin_messages", {})[
-            sent.message_id
-        ] = user.id
+def fingerprint(resp, house):
+    fact = resp.get("fact")
+    if isinstance(fact, dict): fact = {k: v for k, v in fact.items() if k != "update"}
+    raw = json.dumps({"fact": fact, "house": (resp.get("data") or {}).get(house)}, sort_keys=True, ensure_ascii=False)
+    return hashlib.md5(raw.encode()).hexdigest()
 
-        await message.reply_text(
-            "✅ Повідомлення надіслано адміністратору. "
-            "Коли він відповість, ти отримаєш повідомлення."
-        )
-        context.user_data["contact_admin"] = False
-        return
+def summarize(resp, house):
+    """Спроба показати години без світла. Якщо формат інший — повертає None."""
+    try:
+        group = resp["data"][house]["sub_type_reason"][0]
+        out = []
+        for ts in sorted(resp["fact"]["data"], key=int):
+            slots = resp["fact"]["data"][ts][group]
+            off = [n for n in range(1, 25) if slots.get(str(n)) not in (None, "yes", "maybe")]
+            ranges, start = [], None
+            for n in off:
+                if start is None: start = prev = n
+                elif n == prev + 1: prev = n
+                else: ranges.append((start, prev)); start = prev = n
+            if start is not None: ranges.append((start, prev))
+            day = datetime.fromtimestamp(int(ts), ZoneInfo("Europe/Kyiv")).strftime("%d.%m")
+            txt = ", ".join(f"{a-1:02d}:00–{b:02d}:00" for a, b in ranges) or "відключень немає"
+            out.append(f"📅 {day}: {txt}")
+        return "\n".join(out) or None
+    except Exception:
+        return None
 
-    if text == "🥤 Безалкогольні напої":
-        await message.reply_text(
-            "🥤 Ідеї безалкогольних напоїв:\n\n"
-            "🍋 Лимонад\n"
-            "🍓 Полуничний напій\n"
-            "🍊 Апельсиновий сік\n"
-            "🍏 Яблучний сік\n"
-            "🫐 Ягідний морс\n"
-            "💧 Вода з фруктами"
-        )
+def addr_text(u): return f"{u['region']}\n{u['city']}, {u['street']}, {u['house']}"
+def link_markup(u): return InlineKeyboardMarkup([[InlineKeyboardButton("🌐 Відкрити сайт ДТЕК", url=DATA[u["region"]][0] + "/ua/shutdowns")]])
 
-    elif text == "📸 Порівняти напої":
-        context.user_data["compare_mode"] = True
-        await message.reply_text(
-            "📸 Надішли фото етикеток двох безалкогольних напоїв.\n\n"
-            "Я допоможу перевірити склад, цукор, алергени "
-            "та позначки на упаковці."
-        )
+async def check_user(bot, uid, u, title, force=False):
+    """Перевіряє графік і надсилає повідомлення, якщо він змінився (або force)."""
+    resp = await asyncio.to_thread(fetch, u)
+    if not isinstance(resp, dict) or not resp.get("result", True) and not resp.get("data"):
+        raise RuntimeError("ДТЕК не повернув дані")
+    fp = fingerprint(resp, u["house"])
+    if force or fp != u.get("fp"):
+        first = "fp" not in u
+        u["fp"] = fp; save()
+        body = summarize(resp, u["house"]) or "Відкрийте сайт ДТЕК, щоб побачити новий графік."
+        head = title if (force or first) else "🔔 Графік відключень змінився!"
+        await bot.send_message(uid, f"{head}\n📍 {addr_text(u)}\n\n{body}", reply_markup=link_markup(u))
+        return True
+    return False
 
-    elif text == "🥂 Дитяче шампанське":
-        await message.reply_text(
-            "🥂 Для дитячого свята обирайте безалкогольний "
-            "газований напій.\n\n"
-            "Перевіряйте етикетку:\n"
-            "✅ Позначка 0,0% алкоголю\n"
-            "✅ Зрозумілий склад\n"
-            "✅ Інформація про цукор\n"
-            "✅ Попередження про алергени"
-        )
+async def poll(ctx: ContextTypes.DEFAULT_TYPE):
+    for uid, u in list(STORE.items()):
+        if complete(u) and u.get("notify", True):
+            try: await check_user(ctx.bot, int(uid), u, "📍 Поточний графік")
+            except Exception as e: log.warning("Не вдалося перевірити %s: %s", uid, e)
+            await asyncio.sleep(2)
 
-    elif text == "🔍 Що означає 0,0%?":
-        await message.reply_text(
-            "🔍 Позначка 0,0% означає, що виробник заявляє "
-            "про відсутність алкоголю на рівні, зазначеному на етикетці.\n\n"
-            "Завжди перевіряй повний склад і маркування продукту."
-        )
+# ---------- діалог ----------
+async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    ctx.user_data.pop("step", None)
+    await update.message.reply_text("💡 Відключення світла (ДТЕК). Оберіть дію 👇", reply_markup=MAIN)
 
-    elif text == "💬 Зв'язатися з адміністратором":
-        context.user_data["contact_admin"] = True
-        await message.reply_text(
-            "💬 Напиши своє повідомлення адміністратору.\n"
-            "Наприклад: «Привіт! Як справи?»"
-        )
+async def ask_region(update, ctx):
+    ctx.user_data["step"] = "region"; ctx.user_data["tmp"] = {}
+    await update.message.reply_text("Оберіть регіон 👇", reply_markup=pairs(list(DATA)))
 
-    else:
-        await message.reply_text(
-            "Обери потрібну кнопку в меню 👇",
-            reply_markup=menu()
-        )
+async def finish(update, ctx, u):
+    STORE[str(update.effective_chat.id)] = u; save()
+    await update.message.reply_text("✅ Адресу збережено. Перевіряю графік…", reply_markup=MAIN)
+    await show_now(update, u)
 
-async def handle_photo(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    message = update.message
-    user = update.effective_user
+async def show_now(update, u):
+    try:
+        await check_user(update.get_bot(), update.effective_chat.id, u, "📍 Поточний графік", force=True)
+    except Exception as e:
+        log.warning("manual check failed: %s", e)
+        await update.message.reply_text("Не вдалося отримати графік автоматично. Подивіться на сайті ДТЕК 👇",
+                                        reply_markup=link_markup(u))
 
-    if not context.user_data.get("compare_mode"):
-        await message.reply_text(
-            "Щоб надіслати фото для порівняння, спочатку натисни "
-            "«📸 Порівняти напої»."
-        )
-        return
+async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    t = update.message.text.strip(); ud = ctx.user_data; step = ud.get("step")
+    uid = str(update.effective_chat.id); me = STORE.get(uid, {})
+    reply = update.message.reply_text
 
-    if not ADMIN_ID:
-        await message.reply_text(
-            "Порівняння фото поки не налаштоване адміністратором."
-        )
-        return
+    if t == B_BACK:
+        ud.pop("step", None); return await reply("Головне меню 👇", reply_markup=MAIN)
+    if t == B_CHARGE: return await reply(CHARGE, reply_markup=MAIN)
+    if t == B_AFTER: return await reply(AFTER, reply_markup=MAIN)
+    if t == B_HELP: return await reply(HELP, reply_markup=MAIN)
+    if t == B_ADDR: return await ask_region(update, ctx)
+    if t == B_NOTIFY:
+        if not complete(me): return await reply("Спочатку вкажіть адресу: 🏠 Моя адреса", reply_markup=MAIN)
+        me["notify"] = not me.get("notify", True); save()
+        return await reply("🔔 Сповіщення УВІМКНЕНО" if me["notify"] else "🔕 Сповіщення ВИМКНЕНО", reply_markup=MAIN)
+    if t == B_CHECK:
+        return await show_now(update, me) if complete(me) else await ask_region(update, ctx)
 
-    await context.bot.send_photo(
-        chat_id=ADMIN_ID,
-        photo=message.photo[-1].file_id,
-        caption=f"📸 Фото для порівняння від {user.first_name} (ID: {user.id})"
-    )
+    tmp = ud.setdefault("tmp", {})
+    if step == "region":
+        if t not in DATA: return await reply("Оберіть регіон кнопкою 👇")
+        tmp["region"] = t; ud["step"] = "city"
+        return await reply("Оберіть населений пункт 👇", reply_markup=pairs(DATA[t][1]))
+    if step == "city":
+        if t == "Інше":
+            ud["step"] = "city_text"
+            return await reply("Напишіть населений пункт як на сайті ДТЕК (наприклад: смт Гостомель):", reply_markup=kb([[B_BACK]]))
+        if t not in DATA[tmp["region"]][1]: return await reply("Оберіть населений пункт кнопкою 👇")
+        tmp["city"] = t; ud["step"] = "street"
+        return await reply("Напишіть вулицю як на сайті ДТЕК (наприклад: вул. Шевченка):", reply_markup=kb([[B_BACK]]))
+    if step == "city_text":
+        tmp["city"] = t; ud["step"] = "street"
+        return await reply("Напишіть вулицю як на сайті ДТЕК (наприклад: вул. Шевченка):", reply_markup=kb([[B_BACK]]))
+    if step == "street":
+        tmp["street"] = t if "." in t.split()[0] else "вул. " + t
+        ud["step"] = "house"
+        return await reply("Напишіть номер будинку:", reply_markup=kb([[B_BACK]]))
+    if step == "house":
+        tmp["house"] = t; tmp["notify"] = True
+        ud.pop("step"); return await finish(update, ctx, dict(tmp))
+    await reply("Оберіть дію кнопкою 👇", reply_markup=MAIN)
 
-    await message.reply_text(
-        "✅ Фото надіслано адміністратору. "
-        "Можеш надіслати друге фото."
-    )
-
-async def admin_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    message = update.message
-
-    if update.effective_user.id != ADMIN_ID:
-        return
-
-    if not message.reply_to_message:
-        return
-
-    admin_messages = context.bot_data.get("admin_messages", {})
-    user_id = admin_messages.get(message.reply_to_message.message_id)
-
-    if user_id:
-        await context.bot.send_message(
-            chat_id=user_id,
-            text="💬 Відповідь адміністратора:\n\n" + (message.text or "")
-        )
-        await message.reply_text("✅ Відповідь надіслана користувачу.")
-
-async def main_start():
-    token = os.getenv("BOT_TOKEN")
-
-    if not token:
-        raise RuntimeError("Додай BOT_TOKEN у Render Environment.")
-
-    app = Application.builder().token(token).build()
-
+def main():
+    app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(
-        MessageHandler(filters.User(ADMIN_ID) & filters.TEXT, admin_reply)
-    )
-    app.add_handler(MessageHandler(filters.PHOTO, handle_photo))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
-
-    print("Бот запускається!")
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
+    app.job_queue.run_repeating(poll, interval=CHECK_EVERY, first=30)
     app.run_polling()
 
 if __name__ == "__main__":
-    import asyncio
-    asyncio.run(main_start())
+    main()
