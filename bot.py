@@ -1,5 +1,4 @@
 
-
 import os, re, json, hashlib, asyncio, logging
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -13,7 +12,8 @@ STORE_FILE = "users.json"  # тут зберігаються адреси кор
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("dtek")
 
-DATA = {
+# Регіони, де працює ДТЕК: бот сам читає графік і сповіщає про зміни
+DTEK = {
     "Київ": ("https://www.dtek-kem.com.ua", ["Київ"]),
     "Київська область": ("https://www.dtek-krem.com.ua",
         ["Бровари", "Бориспіль", "Ірпінь", "Буча", "Вишневе", "Фастів", "Обухів", "Інше"]),
@@ -22,6 +22,29 @@ DATA = {
     "Одеська область": ("https://www.dtek-oem.com.ua", ["Одеса", "Чорноморськ", "Южне", "Інше"]),
     "Донецька область": ("https://www.dtek-dem.com.ua", ["Краматорськ", "Слов'янськ", "Покровськ", "Інше"]),
 }
+# Інші області: у кожної свій оператор (обленерго), бот дає офіційне посилання
+OTHER = {
+    "Вінницька область": ("https://voe.com.ua/disconnection/detailed", ""),
+    "Волинська область": ("https://energy.volyn.ua/spozhyvacham/perervy-u-elektropostachanni/hrafik-vidkliuchen/", ""),
+    "Житомирська область": ("https://www.ztoe.com.ua/unhooking-search.php", ""),
+    "Закарпатська область": ("https://zakarpat.energy/customers/break-in-electricity-supply/schedule/", ""),
+    "Запорізька область": ("https://www.zoe.com.ua/", ""),
+    "Івано-Франківська область": ("https://www.oe.if.ua/uk/shutdowns_table", ""),
+    "Кіровоградська область": ("https://kiroe.com.ua/electricity-blackout", ""),
+    "Львівська область": ("https://info.loe.lviv.ua/", "Графік доступний лише в особистому кабінеті."),
+    "Миколаївська область": ("https://www.energy.mk.ua/grafik-obmezhennya-spozhyvachiv", ""),
+    "Полтавська область": ("https://www.poe.pl.ua/disconnection/power-outages/", ""),
+    "Рівненська область": ("https://www.roe.vsei.ua/disconnections", "Там потрібно завантажити файли з графіками."),
+    "Сумська область": ("https://www.soe.com.ua/spozhivacham/vidklyuchennya", "Пошук там за номером рахунку абонента."),
+    "Тернопільська область": ("https://www.toe.com.ua/news/71", ""),
+    "Харківська область": ("https://oblenergo.kharkov.ua/uk/gaoinfo", ""),
+    "Херсонська область": ("https://ksoe.com.ua/cabinet/login/", "Графік доступний лише в особистому кабінеті."),
+    "Хмельницька область": ("https://hoe.com.ua/shutdown/new", ""),
+    "Черкаська область": ("https://cherkasyoblenergo.com/off", ""),
+    "Чернівецька область": ("https://oblenergo.cv.ua/shutdowns/", ""),
+    "Чернігівська область": ("https://chernihivoblenergo.com.ua/blackouts", ""),
+}
+REGIONS = list(DTEK) + sorted(OTHER)
 
 B_CHECK, B_ADDR = "📍 Перевірити графік", "🏠 Моя адреса"
 B_CHARGE, B_AFTER, B_HELP = "🔋 Що зарядити", "⚠️ Після ввімкнення", "ℹ️ Допомога"
@@ -39,9 +62,11 @@ CHARGE = ("🔋 Зарядіть перед відключенням:\n\n📱 Т
 AFTER = ("⚠️ Після ввімкнення світла:\n\n• Зачекайте 20–30 хвилин, перш ніж вмикати потужні прилади.\n"
          "• Вмикайте їх по черзі, а не всі разом.\n"
          "• Якщо світла нема, а за вашою адресою відключення немає, повідомте оператора через форму на сайті ДТЕК.")
-HELP = ("ДТЕК дає окремий графік для кожної адреси (вулиця + будинок).\n"
-        "Бот перевіряє графік кожні 10 хвилин і сам надсилає повідомлення, коли він змінюється — "
-        "кожного разу, навіть якщо це 3 рази поспіль.\n"
+HELP = ("Є всі області. Київ, Київщина, Дніпропетровщина, Одещина та Донеччина — це ДТЕК: там бот сам "
+        "перевіряє графік кожні 10 хвилин і надсилає повідомлення, коли він змінюється (кожного разу, "
+        "навіть 3 рази поспіль).\n"
+        "В інших областях світло розподіляє своє обленерго зі своїм сайтом, тому бот дає офіційне "
+        "посилання, а автоматичних сповіщень там нема.\n"
         "Вулицю пишіть так, як на сайті ДТЕК, наприклад: вул. Шевченка.")
 
 # ---------- збереження користувачів ----------
@@ -56,7 +81,7 @@ def complete(u): return all(k in u for k in ("region", "city", "street", "house"
 
 # ---------- запит до сайту ДТЕК ----------
 def fetch(u):
-    base = DATA[u["region"]][0]
+    base = DTEK[u["region"]][0]
     city = u["city"] if u["city"].startswith(("м.", "с.", "смт")) else "м. " + u["city"]
     h = {"User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", "Accept-Language": "uk"}
     with httpx.Client(headers=h, timeout=25, follow_redirects=True) as c:
@@ -98,7 +123,8 @@ def summarize(resp, house):
         return None
 
 def addr_text(u): return f"{u['region']}\n{u['city']}, {u['street']}, {u['house']}"
-def link_markup(u): return InlineKeyboardMarkup([[InlineKeyboardButton("🌐 Відкрити сайт ДТЕК", url=DATA[u["region"]][0] + "/ua/shutdowns")]])
+def site_url(region): return DTEK[region][0] + "/ua/shutdowns" if region in DTEK else OTHER[region][0]
+def link_markup(u): return InlineKeyboardMarkup([[InlineKeyboardButton("🌐 Відкрити офіційний сайт", url=site_url(u["region"]))]])
 
 async def check_user(bot, uid, u, title, force=False):
     """Перевіряє графік і надсилає повідомлення, якщо він змінився (або force)."""
@@ -129,7 +155,7 @@ async def start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def ask_region(update, ctx):
     ctx.user_data["step"] = "region"; ctx.user_data["tmp"] = {}
-    await update.message.reply_text("Оберіть регіон 👇", reply_markup=pairs(list(DATA)))
+    await update.message.reply_text("Оберіть регіон 👇", reply_markup=pairs(REGIONS))
 
 async def finish(update, ctx, u):
     STORE[str(update.effective_chat.id)] = u; save()
@@ -164,14 +190,20 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
     tmp = ud.setdefault("tmp", {})
     if step == "region":
-        if t not in DATA: return await reply("Оберіть регіон кнопкою 👇")
+        if t not in REGIONS: return await reply("Оберіть регіон кнопкою 👇")
+        if t in OTHER:
+            ud.pop("step", None)
+            note = OTHER[t][1]
+            return await reply(f"📍 {t}\nГрафік дивіться на сайті місцевого обленерго 👇" + (f"\n{note}" if note else "")
+                               + "\n\nАвтоматичні сповіщення працюють лише в регіонах ДТЕК.",
+                               reply_markup=link_markup({"region": t}))
         tmp["region"] = t; ud["step"] = "city"
-        return await reply("Оберіть населений пункт 👇", reply_markup=pairs(DATA[t][1]))
+        return await reply("Оберіть населений пункт 👇", reply_markup=pairs(DTEK[t][1]))
     if step == "city":
         if t == "Інше":
             ud["step"] = "city_text"
             return await reply("Напишіть населений пункт як на сайті ДТЕК (наприклад: смт Гостомель):", reply_markup=kb([[B_BACK]]))
-        if t not in DATA[tmp["region"]][1]: return await reply("Оберіть населений пункт кнопкою 👇")
+        if t not in DTEK[tmp["region"]][1]: return await reply("Оберіть населений пункт кнопкою 👇")
         tmp["city"] = t; ud["step"] = "street"
         return await reply("Напишіть вулицю як на сайті ДТЕК (наприклад: вул. Шевченка):", reply_markup=kb([[B_BACK]]))
     if step == "city_text":
