@@ -7,6 +7,7 @@ from telegram import Update, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKe
 from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
 
 TOKEN = "".join(os.environ.get("BOT_TOKEN", "ВСТАВТЕ_ТОКЕН_СЮДИ").split())
+print("Довжина токена:", len(TOKEN))
 CHECK_EVERY = 600          # перевірка графіків кожні 10 хвилин (секунди)
 STORE_FILE = "users.json"  # тут зберігаються адреси користувачів
 logging.basicConfig(level=logging.INFO)
