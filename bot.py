@@ -6,7 +6,7 @@ import httpx
 from telegram import Update, ReplyKeyboardMarkup, InlineKeyboardMarkup, InlineKeyboardButton
 from telegram.ext import Application, CommandHandler, MessageHandler, ContextTypes, filters
 
-TOKEN = os.environ.get("BOT_TOKEN", "ВСТАВТЕ_ТОКЕН_СЮДИ").strip()
+TOKEN = "".join(os.environ.get("BOT_TOKEN", "ВСТАВТЕ_ТОКЕН_СЮДИ").split())
 CHECK_EVERY = 600          # перевірка графіків кожні 10 хвилин (секунди)
 STORE_FILE = "users.json"  # тут зберігаються адреси користувачів
 logging.basicConfig(level=logging.INFO)
